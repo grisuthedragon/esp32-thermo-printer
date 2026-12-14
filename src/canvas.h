@@ -63,6 +63,19 @@ static const Glyph kFont[] = {
     {0xE4, {0x20, 0x56, 0x54, 0x56, 0x78}},  // ä
     {0xF6, {0x38, 0x46, 0x44, 0x46, 0x38}},  // ö
     {0xFC, {0x3C, 0x42, 0x40, 0x22, 0x7C}},  // ü
+    // common typographic characters (reached via 3-byte UTF-8)
+    {0x00A0, {0x00, 0x00, 0x00, 0x00, 0x00}},  // no-break space
+    {0x2013, {0x00, 0x08, 0x08, 0x08, 0x00}},  // en dash –
+    {0x2014, {0x08, 0x08, 0x08, 0x08, 0x08}},  // em dash —
+    {0x2018, {0x00, 0x05, 0x03, 0x00, 0x00}},  // ' left single quote
+    {0x2019, {0x00, 0x05, 0x03, 0x00, 0x00}},  // ' right single quote
+    {0x201A, {0x00, 0x00, 0x00, 0x05, 0x03}},  // ‚ low single quote
+    {0x201C, {0x00, 0x07, 0x00, 0x07, 0x00}},  // " left double quote
+    {0x201D, {0x00, 0x07, 0x00, 0x07, 0x00}},  // " right double quote
+    {0x201E, {0x00, 0x60, 0x00, 0x60, 0x00}},  // „ low double quote
+    {0x2022, {0x00, 0x1C, 0x1C, 0x1C, 0x00}},  // • bullet
+    {0x2026, {0x00, 0x60, 0x60, 0x60, 0x00}},  // … ellipsis
+    {0x20AC, {0x14, 0x3E, 0x55, 0x41, 0x00}},  // € euro sign
 };
 
 inline const Glyph *findGlyph(uint16_t c) {
@@ -71,15 +84,27 @@ inline const Glyph *findGlyph(uint16_t c) {
     return findGlyph('?');
 }
 
-// Decode the next codepoint from UTF-8 (two-byte sequences cover U+0080..FF,
-// which includes the umlauts). Malformed sequences fall back to treating the
-// raw byte as Latin-1, so plain 8-bit input keeps working too.
+// Decode the next codepoint from UTF-8 (two-byte sequences cover U+0080..FF
+// — the umlauts; three-byte sequences cover the typographic characters below).
+// Malformed sequences fall back to treating the raw byte as Latin-1, so plain
+// 8-bit input keeps working too.
 inline uint16_t nextCodepoint(const char *&p) {
     uint8_t b = (uint8_t)*p++;
     if (b < 0x80) return b;
-    if ((b & 0xE0) == 0xC0 && ((uint8_t)*p & 0xC0) == 0x80) {
-        uint16_t cp = ((uint16_t)(b & 0x1F) << 6) | ((uint8_t)*p++ & 0x3F);
+    uint8_t c1 = (uint8_t)*p;
+    if ((b & 0xE0) == 0xC0 && (c1 & 0xC0) == 0x80) {
+        ++p;
+        return ((uint16_t)(b & 0x1F) << 6) | (c1 & 0x3F);
+    }
+    if ((b & 0xF0) == 0xE0 && (c1 & 0xC0) == 0x80 && ((uint8_t)p[1] & 0xC0) == 0x80) {
+        uint16_t cp = ((uint16_t)(b & 0x0F) << 12) |
+                      ((uint16_t)(c1 & 0x3F) << 6) | ((uint8_t)p[1] & 0x3F);
+        p += 2;
         return cp;
+    }
+    if ((b & 0xF8) == 0xF0) {  // 4-byte (emoji etc.): skip, no glyph
+        for (int i = 0; i < 3 && ((uint8_t)*p & 0xC0) == 0x80; ++i) ++p;
+        return 0xFFFF;
     }
     return b;
 }

@@ -184,6 +184,14 @@ void handlePrintText() {
         if (v.length()) density = v.toInt();
     }
 
+    if (!text.length()) {
+        s_server.send(400, "application/json",
+                      "{\"error\":\"no text found (send as form field "
+                      "'text=...', or as JSON body with header "
+                      "'Content-Type: application/json')\"}");
+        return;
+    }
+
     const char *err = nullptr;
     if (renderServerText(text, scale, density, &err))
         s_server.send(202, "application/json", "{\"queued\":true}");

@@ -104,7 +104,7 @@ and POSTs a ready raster to the ESP32, keeping MCU memory use low.
 | Endpoint | Method | Description |
 |---|---|---|
 | `/api/status` | GET | JSON: connected, model, firmware, serial, battery, paper, printing, sent, total, error, ip |
-| `/api/print/text` | POST | Print text. Form args `text`, `scale` (1–5), `density` (0–2), or JSON body `{"text":"...","scale":3}`. Rendered with the built-in 5×7 font. |
+| `/api/print/text` | POST | Print text. Form args `text`, `scale` (1–5), `density` (0–2), or JSON body `{"text":"...","scale":3}` (header `Content-Type: application/json` required for JSON). Rendered with the built-in 5×7 font: ASCII, German umlauts/ß, dashes, curly quotes, `…`, `•`, `€`; unknown characters become `?`. |
 | `/api/print/image` | POST | Print a 1-bit raster. **Body = base64** of the packed bitmap (MSB first, bit set = black; base64 because binary bodies get truncated by the WebServer), headers `X-Width`, `X-Height` (px, width multiple of 8, max 384×1000), optional `X-Density`. |
 | `/api/wifi` | POST | `ssid=&pass=` — store credentials and join. |
 | `/api/settings` | POST | `autofeed=0..255` — paper dots fed after each print (0 = off). Current value is included in `/api/status` as `autofeed`. |
@@ -113,8 +113,14 @@ Examples:
 
 ```bash
 curl http://craftsco4777.local/api/status
+# form-encoded (simplest):
 curl -X POST http://craftsco4777.local/api/print/text \
-     -d "text=Hello World&scale=4&density=1"
+     -d "text=Grüße aus Köln — ÄÖÜ äöü ß&scale=4&density=1"
+# or JSON — the Content-Type header is required, otherwise the body is
+# parsed as form data and the text is lost:
+curl -X POST http://craftsco4777.local/api/print/text \
+     -H "Content-Type: application/json" \
+     -d '{"text":"Grüße — ÄÖÜäöüß","scale":3}'
 ```
 
 ## Hardware
