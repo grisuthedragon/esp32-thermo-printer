@@ -271,7 +271,7 @@ details .inner{padding:0 18px 16px}
     <div class="inner">
       <div class="kv"><span>Status</span><code>GET /api/status</code></div>
       <div class="kv"><span>Print text (5×7 font)</span><code>POST /api/print/text?text=…&amp;scale=1..5</code></div>
-      <div class="kv"><span>Print raster</span><code>POST /api/print/image + base64 body + X-Width/X-Height</code></div>
+      <div class="kv"><span>Print raster</span><code>POST /api/print/image + multipart file 'raster' (or base64 body) + X-Width/X-Height</code></div>
       <div class="kv"><span>Set WiFi</span><code>POST /api/wifi?ssid=…&amp;pass=…</code></div>
       <div class="kv"><span>Factory reset</span><code>POST /api/factory-reset</code></div>
       <div class="kv"><span>Auto-feed</span><code>POST /api/settings?autofeed=0..255</code></div>
@@ -280,6 +280,9 @@ details .inner{padding:0 18px 16px}
 
 </div>
 <div id="toasts"></div>
+<div class="dim" style="text-align:center;margin:18px 0 8px">
+  firmware build <span id="build">2026-12-14 21:37</span>
+</div>
 
 <script>
 const W=384, MAXH=1000;
@@ -360,19 +363,12 @@ function drawToPaper(cvs,el,hideEmpty){
   if(hideEmpty){const e=$(hideEmpty);if(e)e.style.display='none';}
 }
 
-function bytesToB64(bytes){
-  let bin='';const CH=0x8000;
-  for(let i=0;i<bytes.length;i+=CH)
-    bin+=String.fromCharCode.apply(null,bytes.subarray(i,Math.min(i+CH,bytes.length)));
-  return btoa(bin);
-}
-
 async function postRaster(bytes,w,h){
   try{
+    const fd=new FormData();
+    fd.append('raster',new Blob([bytes]),'raster.bin');
     const r=await fetch('/api/print/image',{method:'POST',
-      headers:{'X-Width':w,'X-Height':h,'X-Density':density(),
-               'Content-Type':'text/plain'},
-      body:bytesToB64(bytes)});
+      headers:{'X-Width':w,'X-Height':h,'X-Density':density()},body:fd});
     const j=await r.json();
     if(r.ok)toast('Sent to printer — '+w+'×'+h+' px');
     else toast('Print failed: '+(j.error||r.status),false);

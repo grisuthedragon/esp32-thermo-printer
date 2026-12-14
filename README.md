@@ -109,7 +109,7 @@ and POSTs a ready raster to the ESP32, keeping MCU memory use low.
 |---|---|---|
 | `/api/status` | GET | JSON: connected, model, firmware, serial, battery, paper, printing, sent, total, error, ip |
 | `/api/print/text` | POST | Print text. Form args `text`, `scale` (1–5), `density` (0–2), or JSON body `{"text":"...","scale":3}` (header `Content-Type: application/json` required for JSON). Rendered with the built-in 5×7 font: ASCII, German umlauts/ß, dashes, curly quotes, `…`, `•`, `€`; unknown characters become `?`. |
-| `/api/print/image` | POST | Print a 1-bit raster. **Body = base64** of the packed bitmap (MSB first, bit set = black; base64 because binary bodies get truncated by the WebServer), headers `X-Width`, `X-Height` (px, width multiple of 8, max 384×1000), optional `X-Density`. |
+| `/api/print/image` | POST | Print a 1-bit raster (MSB first, bit set = black). Headers `X-Width`, `X-Height` (px, width multiple of 8, max 384×1000), optional `X-Density`. Body: multipart/form-data with a file part named `raster` containing the raw bitmap (preferred — streamed, no size overhead), or a plain text body with base64 of the bitmap. Example: `curl -F raster=@raster.bin -H "X-Width: 384" -H "X-Height: 300" http://craftsco4777.local/api/print/image` |
 | `/api/wifi` | POST | `ssid=&pass=` — store credentials and join. On failure the config portal reopens. |
 | `/api/settings` | POST | `autofeed=0..255` — paper dots fed after each print (0 = off). Current value is included in `/api/status` as `autofeed`. |
 | `/api/factory-reset` | POST | Erases stored WiFi credentials and settings, restarts the device into the WiFiManager setup portal. |

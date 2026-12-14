@@ -7,6 +7,7 @@ serves the current page. Do not edit src/_index_html.h by hand.
 """
 
 import os
+from datetime import datetime
 
 import SCons.Script  # noqa: F401  (provided by PlatformIO)
 
@@ -20,6 +21,11 @@ def generate(source=None, target=None, env=None):
 
     with open(html_path, encoding="utf-8") as f:
         html = f.read()
+
+    # Stamp the build time so the served page shows which firmware it came
+    # from (guards against stale browser caches of the frontend).
+    html = html.replace(
+        "__BUILD__", datetime.now().strftime("%Y-%m-%d %H:%M"))
 
     if ')HTML"' in html:
         raise Exception("web/index.html contains the raw-string delimiter "

@@ -36,6 +36,7 @@ volatile bool s_rejoin = false;         // (re)join stored credentials requested
 volatile bool s_portalActive = false;   // WiFiManager config portal running
 volatile uint32_t s_resetAt = 0;        // millis() of pending ESP.restart()
 bool s_mdnsUp = false;
+uint32_t s_upOffset = 0;                // raster bytes streamed by upload cb
 String s_apSsid = "ESP32-4777";
 WiFiManager s_wm;                       // captive portal for initial setup
 
@@ -168,7 +169,35 @@ String jsonGet(const String &body, const char *key) {
 
 // ── HTTP handlers ───────────────────────────────────────────────────────
 void handleIndex() {
+    // Never cache the frontend: an old cached page (e.g. sending raw binary
+    // rasters) can silently mismatch a newer firmware's API.
+    s_server.sendHeader("Cache-Control", "no-store", true);
     s_server.send_P(200, "text/html", reinterpret_cast<const char *>(INDEX_HTML));
+}
+
+// Streaming raster upload: called by the WebServer while parsing a
+// multipart/form-data body, in 1436-byte chunks — no large Strings, so the
+// body size is only limited by the 48 KB job buffer.
+void handleImageUpload() {
+    HTTPUpload &up = s_server.upload();
+    switch (up.status) {
+        case UPLOAD_FILE_START:
+            s_upOffset = 0;
+            break;
+        case UPLOAD_FILE_WRITE:
+            if (s_upOffset + up.currentSize <= RASTER_BUF) {
+                memcpy(s_raster + s_upOffset, up.buf, up.currentSize);
+                s_upOffset += up.currentSize;
+            } else {
+                s_upOffset = RASTER_BUF + 1;  // overflow → validation fails
+            }
+            break;
+        case UPLOAD_FILE_ABORTED:
+            s_upOffset = 0;
+            break;
+        default:
+            break;
+    }
 }
 
 void handleStatus() { s_server.send(200, "application/json", statusJson()); }
@@ -209,14 +238,14 @@ void handlePrintText() {
 }
 
 void handlePrintImage() {
-    // NOTE: the body must be base64. The WebServer stores binary bodies in a
-    // NUL-terminated String, which truncates the raster at the first 0x00
-    // byte (i.e. any white pixel row).
+    // Primary transport: multipart/form-data with a file part named "raster"
+    // containing the raw packed bitmap (streamed into s_raster by
+    // handleImageUpload). Fallback for scripting: a plain text body holding
+    // base64 of the bitmap (binary bodies get truncated by the WebServer's
+    // NUL-terminated String handling).
     uint16_t w = s_server.header("X-Width").toInt();
     uint16_t h = s_server.header("X-Height").toInt();
     uint8_t density = s_server.header("X-Density").toInt();
-    if (!w) w = s_server.arg("w").toInt();
-    if (!h) h = s_server.arg("h").toInt();
 
     if (w % 8 || w == 0 || h == 0 || w > MAX_WIDTH || h > MAX_ROWS) {
         s_server.send(400, "application/json",
@@ -225,49 +254,63 @@ void handlePrintImage() {
         return;
     }
 
-    // strip whitespace from the base64 body
-    String b64 = s_server.arg("plain");
-    String compact;
-    compact.reserve(b64.length());
-    for (size_t i = 0; i < b64.length(); ++i)
-        if (!isspace((int)b64[i])) compact += (char)b64[i];
-    if (!compact.length()) {
-        s_server.send(400, "application/json",
-                      "{\"error\":\"empty body (base64 raster expected)\"}");
-        return;
-    }
-
-    // Decode directly into the job buffer: the HTTP task is the only
-    // producer, and a second 48 KB scratch buffer would overflow DRAM.
-    portENTER_CRITICAL(&s_jobMux);
-    bool busy = s_pending || s_active;
-    portEXIT_CRITICAL(&s_jobMux);
-    if (busy) {
-        s_server.send(400, "application/json",
-                      "{\"error\":\"printer busy\"}");
-        return;
-    }
-
-    size_t olen = 0;
-    int rc = mbedtls_base64_decode((uint8_t *)s_raster, RASTER_BUF, &olen,
-                                   (const uint8_t *)compact.c_str(),
-                                   compact.length());
     size_t expected = (size_t)(w / 8) * h;
-    if (rc != 0 || olen != expected) {
+    size_t got = s_upOffset;
+
+    if (!got) {  // no streamed upload → try the base64 fallback
+        String b64 = s_server.arg("plain");
+        // strip whitespace in place (browser sends clean base64 anyway)
+        size_t n = 0;
+        for (size_t i = 0; i < b64.length(); ++i)
+            if (!isspace((int)b64[i])) b64[n++] = b64[i];
+        b64.remove((unsigned int)n);
+        if (!b64.length()) {
+            Serial.printf("[NET] image: empty body (%u bytes received raw)\n",
+                          (unsigned)b64.length());
+            s_server.send(400, "application/json",
+                          "{\"error\":\"empty body (send multipart file "
+                          "'raster', or base64 in a text body)\"}");
+            return;
+        }
+        size_t olen = 0;
+        int rc = mbedtls_base64_decode((uint8_t *)s_raster, RASTER_BUF, &olen,
+                                       (const uint8_t *)b64.c_str(),
+                                       b64.length());
+        if (rc != 0 || olen != expected) {
+            Serial.printf("[NET] image: decode rc=%d, got %u of %u bytes "
+                          "(b64 len %u, %ux%u)\n",
+                          rc, (unsigned)olen, (unsigned)expected,
+                          (unsigned)b64.length(), w, h);
+            s_server.send(400, "application/json",
+                          String("{\"error\":\"body size does not match "
+                                 "width/height (got ") +
+                              (rc == 0 ? (unsigned)olen : 0) + " of " +
+                              (unsigned)expected + " bytes}\"}");
+            return;
+        }
+        got = olen;
+    }
+
+    if (got != expected) {
+        Serial.printf("[NET] image: got %u of %u bytes (%ux%u)\n",
+                      (unsigned)got, (unsigned)expected, w, h);
         s_server.send(400, "application/json",
                       String("{\"error\":\"body size does not match "
                              "width/height (got ") +
-                          (rc == 0 ? (unsigned)olen : 0) + " of " +
-                          (unsigned)expected + " bytes}\"}");
+                          (unsigned)got + " of " + (unsigned)expected +
+                          " bytes}\"}");
+        s_upOffset = 0;
         return;
     }
 
     const char *err = nullptr;
-    if (queueJob(s_raster, olen, w, h, density, &err)) {
+    if (queueJob(s_raster, expected, w, h, density, &err)) {
+        s_upOffset = 0;
         String ok = "{\"queued\":true,\"width\":" + String(w) +
                     ",\"height\":" + String(h) + "}";
         s_server.send(202, "application/json", ok);
     } else {
+        s_upOffset = 0;
         s_server.send(400, "application/json",
                       String("{\"error\":\"") + (err ? err : "bad request") +
                           "\"}");
@@ -454,7 +497,8 @@ void beginServer() {
     s_server.on("/", HTTP_GET, handleIndex);
     s_server.on("/api/status", HTTP_GET, handleStatus);
     s_server.on("/api/print/text", HTTP_POST, handlePrintText);
-    s_server.on("/api/print/image", HTTP_POST, handlePrintImage);
+    s_server.on("/api/print/image", HTTP_POST, handlePrintImage,
+                handleImageUpload);
     s_server.on("/api/wifi", HTTP_POST, handleWifi);
     s_server.on("/api/settings", HTTP_POST, handleSettings);
     s_server.on("/api/factory-reset", HTTP_POST, handleFactoryReset);
