@@ -278,6 +278,92 @@ html[data-theme=win1] .toast.err{background:#000;color:#fff}  /* inverted */
 /* footer build stamp: full-width white strip, like a status bar */
 html[data-theme=win1] body>div.dim{background:#fff;border:2px solid #000;
   padding:6px 12px}
+
+/* ── Matrix theme (green phosphor terminal, digital rain) ── */
+html[data-theme=matrix]{
+  --bg:#000; --card:#01130a; --card2:#022013; --line:#0e5c33;
+  --fg:#00ff41; --mut:#2f9e5f; --acc1:#00ff41; --acc2:#00a86b;
+  --ok:#00ff41; --warn:#b6ff00; --bad:#ff3b3b; --paper:#f4fff4;
+}
+html[data-theme=matrix] body{
+  background:#000;
+  font:14px/1.55 ui-monospace,"Cascadia Mono","JetBrains Mono",
+       "Courier New",monospace;
+}
+/* falling code canvas sits behind everything, CRT scanlines on top */
+#rain{position:fixed;top:0;left:0;width:100%;height:100%;
+  z-index:-1;pointer-events:none;display:none}
+html[data-theme=matrix] #rain{display:block}
+html[data-theme=matrix] body::after{
+  content:"";position:fixed;inset:0;z-index:2;pointer-events:none;
+  background:repeating-linear-gradient(0deg,rgba(0,0,0,.12) 0 1px,
+             transparent 1px 3px)}
+html[data-theme=matrix] ::selection{background:#00ff41;color:#000}
+html[data-theme=matrix] .chip,
+html[data-theme=matrix] .tile,
+html[data-theme=matrix] .card,
+html[data-theme=matrix] details{
+  background:linear-gradient(180deg,var(--card2),var(--card));
+  border:1px solid #0f7a43;border-radius:4px;
+  box-shadow:0 0 16px rgba(0,255,65,.15),inset 0 0 24px rgba(0,255,65,.04)}
+html[data-theme=matrix] .logo{background:#000;border:1px solid #0f7a43;
+  border-radius:4px;box-shadow:0 0 14px rgba(0,255,65,.35)}
+html[data-theme=matrix] .chip{background:#000;color:var(--mut)}
+html[data-theme=matrix] .dot.ok{box-shadow:0 0 10px #00ff41}
+/* terminal-style headers: bright green on black, glowing */
+html[data-theme=matrix] .card h2{
+  background:#000;color:var(--fg);font-size:13px;letter-spacing:1px;
+  text-transform:uppercase;text-shadow:0 0 8px rgba(0,255,65,.6);
+  padding:8px 12px;margin:-18px -18px 14px;
+  border-bottom:1px solid #0f7a43;border-radius:4px 4px 0 0}
+html[data-theme=matrix] .mini{background:#020a04;border:1px solid #0f7a43;
+  border-radius:0}
+html[data-theme=matrix] .mini>i{background:#00ff41;border-radius:0;
+  box-shadow:0 0 8px rgba(0,255,65,.8)}
+html[data-theme=matrix] .paper{border-radius:0;border:2px solid #0f2a18;
+  box-shadow:0 0 18px rgba(0,255,65,.2)}
+html[data-theme=matrix] .paper .empty{color:#1a7f3c}
+html[data-theme=matrix] textarea,
+html[data-theme=matrix] input[type=text],
+html[data-theme=matrix] input[type=password],
+html[data-theme=matrix] input[type=number],
+html[data-theme=matrix] select{
+  background:#000;color:var(--fg);border:1px solid #0f7a43;border-radius:2px;
+  caret-color:#00ff41}
+html[data-theme=matrix] textarea:focus,
+html[data-theme=matrix] input:focus,html[data-theme=matrix] select:focus{
+  border-color:#00ff41;box-shadow:0 0 8px rgba(0,255,65,.4);outline:none}
+html[data-theme=matrix] button{
+  background:#000;color:#00ff41;border:1px solid #00ff41;border-radius:2px;
+  box-shadow:0 0 10px rgba(0,255,65,.25)}
+html[data-theme=matrix] button:hover{filter:none;
+  box-shadow:0 0 16px rgba(0,255,65,.5)}
+html[data-theme=matrix] button:active{background:#00ff41;color:#000;
+  transform:none}
+html[data-theme=matrix] button.ghost{background:#000;border:1px solid #0f7a43;
+  box-shadow:none}
+html[data-theme=matrix] button.ghost:hover{border-color:#00ff41}
+html[data-theme=matrix] .drop{border:1px dashed #0f7a43;border-radius:2px;
+  background:rgba(0,255,65,.03)}
+html[data-theme=matrix] .drop.over{border-color:#00ff41;color:var(--fg);
+  background:rgba(0,255,65,.08)}
+html[data-theme=matrix] .seg{background:#000;border:1px solid #0f7a43;
+  border-radius:2px}
+html[data-theme=matrix] .seg label{color:var(--mut);
+  border-right:1px solid #0f7a43}
+html[data-theme=matrix] .seg input:checked+label{background:#00ff41;
+  color:#000;text-shadow:none}
+html[data-theme=matrix] summary{color:var(--fg)}
+html[data-theme=matrix] summary::before{color:#00ff41;
+  text-shadow:0 0 8px rgba(0,255,65,.6)}
+html[data-theme=matrix] .kv{border-bottom:1px dashed rgba(0,255,65,.25)}
+html[data-theme=matrix] .kv code{background:#021a0d;color:#7dffa0;
+  border-radius:2px}
+html[data-theme=matrix] .check input{accent-color:#00ff41}
+html[data-theme=matrix] .toast{background:#000;color:#00ff41;border-radius:2px;
+  border:1px solid #00ff41;box-shadow:0 0 16px rgba(0,255,65,.3)}
+html[data-theme=matrix] .toast.err{color:#ff3b3b;border-color:#ff3b3b;
+  box-shadow:0 0 16px rgba(255,59,59,.3)}
 </style>
 </head>
 <body>
@@ -402,6 +488,7 @@ html[data-theme=win1] body>div.dim{background:#fff;border:2px solid #000;
         <option value="classic">Dark studio (default)</option>
         <option value="win95">Windows 95</option>
         <option value="win1">Windows 1.0 (1985)</option>
+        <option value="matrix">The Matrix</option>
       </select>
       <span class="dim">look of this page</span>
     </div>
@@ -424,14 +511,14 @@ html[data-theme=win1] body>div.dim{background:#fff;border:2px solid #000;
       <div class="kv"><span>Set WiFi</span><code>POST /api/wifi?ssid=…&amp;pass=…</code></div>
       <div class="kv"><span>Factory reset</span><code>POST /api/factory-reset</code></div>
       <div class="kv"><span>Auto-feed</span><code>POST /api/settings?autofeed=0..255</code></div>
-      <div class="kv"><span>Theme</span><code>POST /api/settings?theme=classic|win95|win1</code></div>
+      <div class="kv"><span>Theme</span><code>POST /api/settings?theme=classic|win95|win1|matrix</code></div>
     </div>
   </details>
 
 </div>
 <div id="toasts"></div>
 <div class="dim" style="text-align:center;margin:18px 0 8px">
-  firmware build <span id="build">2026-12-14 21:57</span>
+  firmware build <span id="build">2026-12-14 22:16</span>
 </div>
 
 <script>
@@ -612,13 +699,15 @@ drop.addEventListener('drop',e=>{
 });
 
 /* theme */
-const THEMES=['classic','win95','win1'];
+const THEMES=['classic','win95','win1','matrix'];
 function applyTheme(t){
   if(!THEMES.includes(t))t='classic';  // also migrates the old 'win' value
-  if(t==='win95'||t==='win1')document.documentElement.dataset.theme=t;
+  if(t==='win95'||t==='win1'||t==='matrix')
+    document.documentElement.dataset.theme=t;
   else delete document.documentElement.dataset.theme;
   $('theme').value=t;
   try{localStorage.setItem('theme',t);}catch(e){}
+  setRain(t==='matrix');
 }
 async function setTheme(t){
   applyTheme(t);  // respond instantly; server confirmation follows via poll
@@ -629,6 +718,45 @@ async function setTheme(t){
     if(!r.ok){const j=await r.json();toast(j.error||'failed',false);}
   }catch(e){toast('request failed: '+e,false);}
 }
+/* matrix digital rain — only animated while the matrix theme is active */
+const rainCv=document.createElement('canvas');rainCv.id='rain';
+document.body.appendChild(rainCv);
+const rainCtx=rainCv.getContext('2d');
+const RAIN_GLYPHS='ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛ0123456789<>*+=-';
+let rainCols=[],rainRunning=false;
+function rainSize(){
+  const w=rainCv.clientWidth||innerWidth,h=rainCv.clientHeight||innerHeight;
+  if(!w||!h||(rainCv.width===w&&rainCv.height===h))return;
+  rainCv.width=w;rainCv.height=h;   // clears the bitmap
+  rainCols=Array.from({length:Math.ceil(w/16)},()=>Math.random()*-60);
+  rainCtx.fillStyle='#000';rainCtx.fillRect(0,0,w,h);
+}
+function rainStep(){
+  rainSize();  // no-op unless the layout box changed (rotation, URL bar)
+  rainCtx.fillStyle='rgba(0,5,2,.14)';   // fading trail
+  rainCtx.fillRect(0,0,rainCv.width,rainCv.height);
+  rainCtx.font='15px monospace';
+  for(let i=0;i<rainCols.length;i++){
+    rainCtx.fillStyle=Math.random()<.08?'#c8ffd4':'#00c853';
+    rainCtx.fillText(RAIN_GLYPHS[Math.random()*RAIN_GLYPHS.length|0],
+                     i*16,rainCols[i]*16);
+    if(rainCols[i]*16>rainCv.height&&Math.random()>.975)rainCols[i]=0;
+    rainCols[i]++;
+  }
+}
+function rainLoop(){
+  if(!rainRunning)return;
+  rainStep();
+  setTimeout(rainLoop,66);  // ~15 fps: slow phosphor rain, low CPU
+}
+function setRain(on){
+  const want=on&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if(want&&!rainRunning){rainRunning=true;rainSize();rainLoop();}
+  else if(!want&&rainRunning){
+    rainRunning=false;rainCtx.clearRect(0,0,rainCv.width,rainCv.height);
+  }
+}
+
 const urlTheme=new URLSearchParams(location.search).get('theme');
 applyTheme(urlTheme&&THEMES.includes(urlTheme)?urlTheme
            :localStorage.getItem('theme')||'classic');

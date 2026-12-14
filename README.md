@@ -111,7 +111,7 @@ and POSTs a ready raster to the ESP32, keeping MCU memory use low.
 | `/api/print/text` | POST | Print text. Form args `text`, `scale` (1–5), `density` (0–2), or JSON body `{"text":"...","scale":3}` (header `Content-Type: application/json` required for JSON). Rendered with the built-in 5×7 font: ASCII, German umlauts/ß, dashes, curly quotes, `…`, `•`, `€`; unknown characters become `?`. |
 | `/api/print/image` | POST | Print a 1-bit raster (MSB first, bit set = black). Headers `X-Width`, `X-Height` (px, width multiple of 8, max 384×1000), optional `X-Density`. Body: multipart/form-data with a file part named `raster` containing the raw bitmap (preferred — streamed, no size overhead), or a plain text body with base64 of the bitmap. Example: `curl -F raster=@raster.bin -H "X-Width: 384" -H "X-Height: 300" http://craftsco4777.local/api/print/image` |
 | `/api/wifi` | POST | `ssid=&pass=` — store credentials and join. On failure the config portal reopens. |
-| `/api/settings` | POST | `autofeed=0..255` — paper dots fed after each print (0 = off); `theme=classic\|win95\|win1` — web UI theme (Windows 95 / Windows 1.0 looks). Current values are included in `/api/status` as `autofeed` and `theme`. |
+| `/api/settings` | POST | `autofeed=0..255` — paper dots fed after each print (0 = off); `theme=classic\|win95\|win1\|matrix` — web UI theme (Windows 95 / Windows 1.0 / Matrix looks). Current values are included in `/api/status` as `autofeed` and `theme`. |
 | `/api/factory-reset` | POST | Erases stored WiFi credentials and settings, restarts the device into the WiFiManager setup portal. |
 
 Examples:

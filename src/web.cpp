@@ -371,10 +371,11 @@ void handleSettings() {
     String th = s_server.hasArg("theme") ? s_server.arg("theme")
                                          : jsonGet(s_server.arg("plain"), "theme");
     if (th.length()) {
-        if (th != "classic" && th != "win95" && th != "win1") {
+        if (th != "classic" && th != "win95" && th != "win1" &&
+            th != "matrix") {
             s_server.send(400, "application/json",
-                          "{\"error\":\"theme must be 'classic', 'win95' "
-                          "or 'win1'\"}");
+                          "{\"error\":\"theme must be 'classic', 'win95', "
+                          "'win1' or 'matrix'\"}");
             return;
         }
         s_theme = th;
