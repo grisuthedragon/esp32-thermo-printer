@@ -1,9 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// AUTO-GENERATED from web/index.html by tools/embed_html.py - do not edit.
 #pragma once
 #include <pgmspace.h>
 
-// AUTO-GENERATED from web/index.html by tools/embed_html.py - do not edit.
 static const char INDEX_HTML[] PROGMEM = R"HTML(
 <!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+     The embedded MedievalSharp font (web/fonts/) is licensed separately
+     under the SIL Open Font License 1.1 — see web/fonts/OFL.txt. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">

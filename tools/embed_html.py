@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """PlatformIO pre-build script: embed web/index.html into src/_index_html.h.
 
 The frontend lives as a normal, editable HTML file in web/index.html.
@@ -24,9 +25,10 @@ def generate(source=None, target=None, env=None):
         raise Exception("web/index.html contains the raw-string delimiter "
                         "')HTML\"' - please rename the delimiter")
 
-    banner = ("// AUTO-GENERATED from web/index.html by tools/embed_html.py "
+    banner = ("// SPDX-License-Identifier: GPL-3.0-or-later\n"
+              "// AUTO-GENERATED from web/index.html by tools/embed_html.py "
               "- do not edit.\n")
-    body = ('#pragma once\n#include <pgmspace.h>\n\n' + banner +
+    body = (banner + '#pragma once\n#include <pgmspace.h>\n\n' +
             'static const char INDEX_HTML[] PROGMEM = R"HTML(\n' +
             html + ')HTML";\n')
 

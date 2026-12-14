@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "web.h"
 #include "printer.h"
 #include "canvas.h"

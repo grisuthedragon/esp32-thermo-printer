@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """
 img2hex: convert an image to the hex stream the ESP32 print driver's
 `img <W> <H>` command expects.

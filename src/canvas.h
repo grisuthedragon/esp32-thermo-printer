@@ -1,8 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <Arduino.h>
 
-// Shared 1-bit canvas + built-in 5x7 font (classic GLCD font, columns with
-// LSB = top pixel). Used by the serial CLI and the web text API.
+// Shared 1-bit canvas + built-in 5x7 font (columns with LSB = top pixel).
+// Used by the serial CLI and the web text API.
+//
+// The base ASCII glyphs come from the classic public-domain GLCD 5x7 font;
+// the umlaut and typographic glyphs are original to this project and carry
+// the same license as the rest of the code.
 
 struct Glyph { uint16_t ch; uint8_t col[5]; };
 

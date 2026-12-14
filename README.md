@@ -135,3 +135,26 @@ The following hardware was tested:
 
 - Crafts&Co 4777, firmware V3.1.10 (`CRAFTS&CO|4777_BLE`)
 
+
+## License
+
+Copyright (C) 2026 Martin Köhler
+
+This firmware and its web frontend are free software: you can redistribute
+them and/or modify them under the terms of the **GNU General Public License
+as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version** (GPL-3.0-or-later).
+The full license text is in [`COPYING`](COPYING).
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+more details.
+
+### Third-party assets
+
+| Asset | License | Notes |
+|---|---|---|
+| `web/fonts/MedievalSharp-mini.woff2` | [SIL Open Font License 1.1](web/fonts/OFL.txt) | MedievalSharp © 2011 wmk69 (Wojciech Kalinowski), subsetted to Latin from the Google Fonts release; embedded as a data URL in the frontend. |
+| NimBLE-Arduino, Arduino-ESP32 core | Apache-2.0 / LGPL-2.1 | Linked as PlatformIO dependencies, not part of this source tree. |
+| Classic 5×7 GLCD font (base ASCII glyphs in `src/canvas.h`) | Public domain | The umlaut/typographic glyphs added on top are original and GPL-3.0-or-later like the rest of the code. |
