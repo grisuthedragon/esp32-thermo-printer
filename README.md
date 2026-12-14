@@ -84,11 +84,15 @@ Close the monitor while doing this, or use two terminal windows.
 
 ## Web frontend
 
-With WiFi configured (serial: `wifi <ssid> <password>`, or via the AP),
-the firmware serves a browser frontend:
+With WiFi configured (serial: `wifi <ssid> <password>`, POST `/api/wifi`, or
+the WiFiManager portal), the firmware serves a browser frontend:
 
-- Without stored credentials it starts an open access point **ESP32-4777**
-  (connect and open `http://192.168.4.1`).
+- Without working credentials it opens a **WiFiManager captive portal**:
+  join the AP **ESP32-4777** and the setup page opens automatically
+  (otherwise `http://192.168.4.1`). Credentials are stored and the device
+  reboots onto your LAN.
+- The same portal is used when a join attempt fails, and it can also be
+  reconfigured from the web UI or `/api/wifi` at any time.
 - On your LAN: `http://craftsco4777.local` or the IP printed by `ip`.
 
 Features: text printing with font family/size/bold selection and live
@@ -106,8 +110,9 @@ and POSTs a ready raster to the ESP32, keeping MCU memory use low.
 | `/api/status` | GET | JSON: connected, model, firmware, serial, battery, paper, printing, sent, total, error, ip |
 | `/api/print/text` | POST | Print text. Form args `text`, `scale` (1–5), `density` (0–2), or JSON body `{"text":"...","scale":3}` (header `Content-Type: application/json` required for JSON). Rendered with the built-in 5×7 font: ASCII, German umlauts/ß, dashes, curly quotes, `…`, `•`, `€`; unknown characters become `?`. |
 | `/api/print/image` | POST | Print a 1-bit raster. **Body = base64** of the packed bitmap (MSB first, bit set = black; base64 because binary bodies get truncated by the WebServer), headers `X-Width`, `X-Height` (px, width multiple of 8, max 384×1000), optional `X-Density`. |
-| `/api/wifi` | POST | `ssid=&pass=` — store credentials and join. |
+| `/api/wifi` | POST | `ssid=&pass=` — store credentials and join. On failure the config portal reopens. |
 | `/api/settings` | POST | `autofeed=0..255` — paper dots fed after each print (0 = off). Current value is included in `/api/status` as `autofeed`. |
+| `/api/factory-reset` | POST | Erases stored WiFi credentials and settings, restarts the device into the WiFiManager setup portal. |
 
 Examples:
 

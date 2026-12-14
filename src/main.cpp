@@ -291,9 +291,6 @@ void loop() {
         }
     }
 
-    // WiFi reconfiguration requested via POST /api/wifi
-    if (web::applyWifiRequested()) web::applyWifi();
-
     // Periodic status refresh for the web frontend (when idle)
     if (prn::ready() && !prn::printActive() &&
         millis() - g_lastStatusRefresh > 30000) {

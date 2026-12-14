@@ -30,8 +30,6 @@ bool jobPending();
 uint32_t jobPendingSince();
 
 // ── WiFi reconfiguration (serial command path) ──────────────────────────
-void connectSta(const String &ssid, const String &pass);  // blocking ~12 s
-bool applyWifiRequested();  // consumed flag set by POST /api/wifi
-void applyWifi();
+void connectSta(const String &ssid, const String &pass);  // async join
 
 }  // namespace web

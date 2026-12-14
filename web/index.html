@@ -250,17 +250,14 @@ details .inner{padding:0 18px 16px}
       <button class="ghost" onclick="setAutofeed()">Save</button>
       <span class="dim">dots fed after each print (0 = off)</span>
     </div>
-    <details style="margin-top:14px;border:0;background:transparent;padding:0">
-      <summary style="padding:8px 0">WiFi</summary>
-      <div class="grid" style="margin-top:6px">
-        <input type="text" id="ssid" placeholder="SSID">
-        <input type="password" id="pass" placeholder="password">
-      </div>
-      <div class="row">
-        <button class="ghost" onclick="setWifi()">Join network</button>
-        <span class="dim">Without LAN this device runs the open AP <b id="apname">ESP32-4777</b>.</span>
-      </div>
-    </details>
+    <div class="row" style="margin-top:14px">
+      <button class="ghost" onclick="factoryReset()">Factory reset</button>
+      <span class="dim">erases WiFi &amp; settings, restarts into the setup portal</span>
+    </div>
+    <div id="portalNote" class="dim" style="display:none;margin-top:10px">
+      ⚙ Config portal is open — join the AP <b id="apname">ESP32-4777</b>; the
+      setup page opens automatically (or go to <code id="portalIp"></code>).
+    </div>
   </div>
 
   <details>
@@ -270,6 +267,7 @@ details .inner{padding:0 18px 16px}
       <div class="kv"><span>Print text (5×7 font)</span><code>POST /api/print/text?text=…&amp;scale=1..5</code></div>
       <div class="kv"><span>Print raster</span><code>POST /api/print/image + base64 body + X-Width/X-Height</code></div>
       <div class="kv"><span>Set WiFi</span><code>POST /api/wifi?ssid=…&amp;pass=…</code></div>
+      <div class="kv"><span>Factory reset</span><code>POST /api/factory-reset</code></div>
       <div class="kv"><span>Auto-feed</span><code>POST /api/settings?autofeed=0..255</code></div>
     </div>
   </details>
@@ -305,6 +303,8 @@ async function poll(){
     $('model').textContent=s.model||'–'; $('fw').textContent=s.firmware||'–';
     $('serial').textContent=s.serial||'–';
     $('ip').textContent=s.ip; $('apname').textContent=s.ap;
+    $('portalNote').style.display=s.portal?'block':'none';
+    if(s.portal)$('portalIp').textContent='http://'+s.ip;
     let pct=0,txt='idle';
     if(s.printing){pct=s.total?100*s.sent/s.total:0;txt='printing '+Math.round(pct)+' %';}
     else if(s.jobPending){txt='queued — waiting for printer';}
@@ -469,13 +469,15 @@ async function setAutofeed(){
   if(r.ok)toast('Auto-feed set to '+v+' dots');
   else toast(j.error||'failed',false);
 }
-async function setWifi(){
-  const r=await fetch('/api/wifi',{method:'POST',
-    headers:{'Content-Type':'application/x-www-form-urlencoded'},
-    body:'ssid='+encodeURIComponent($('ssid').value)+'&pass='+encodeURIComponent($('pass').value)});
-  const j=await r.json();
-  if(j.ok)toast('Joining "'+$('ssid').value+'" — the printer will change IP');
-  else toast(j.error||'failed',false);
+async function factoryReset(){
+  if(!confirm('Factory reset? WiFi credentials and settings are erased and the device restarts into the setup portal.'))
+    return;
+  try{
+    const r=await fetch('/api/factory-reset',{method:'POST'});
+    const j=await r.json();
+    if(r.ok)toast('Factory reset — device restarts in a few seconds');
+    else toast(j.error||'failed',false);
+  }catch(e){toast('request failed: '+e,false);}
 }
 /* the embedded fantasy font arrives async — refresh preview once it's ready */
 if(document.fonts&&document.fonts.ready)
