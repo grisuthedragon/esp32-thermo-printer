@@ -36,6 +36,7 @@ volatile bool s_rejoin = false;         // (re)join stored credentials requested
 volatile bool s_portalActive = false;   // WiFiManager config portal running
 volatile uint32_t s_resetAt = 0;        // millis() of pending ESP.restart()
 bool s_mdnsUp = false;
+String s_theme = "classic";             // web UI theme: "classic" | "win"
 uint32_t s_upOffset = 0;                // raster bytes streamed by upload cb
 String s_apSsid = "ESP32-4777";
 WiFiManager s_wm;                       // captive portal for initial setup
@@ -89,6 +90,7 @@ String statusJson() {
     s += ",\"total\":" + String((unsigned long)prn::printTotal());
     s += ",\"jobPending\":" + String(pending ? "true" : "false");
     s += ",\"autofeed\":" + String((unsigned)prn::autoFeedDots());
+    s += ",\"theme\":\"" + s_theme + "\"";
     s += ",\"lastOk\":" + String(lastOk ? "true" : "false");
     s += ",\"error\":\"" + String(prn::lastPrintError()) + "\"";
     s += ",\"ap\":\"" + s_apSsid + "\"";
@@ -366,9 +368,25 @@ void handleSettings() {
         }
         prn::setAutoFeed((uint16_t)v);
     }
+    String th = s_server.hasArg("theme") ? s_server.arg("theme")
+                                         : jsonGet(s_server.arg("plain"), "theme");
+    if (th.length()) {
+        if (th != "classic" && th != "win95" && th != "win1") {
+            s_server.send(400, "application/json",
+                          "{\"error\":\"theme must be 'classic', 'win95' "
+                          "or 'win1'\"}");
+            return;
+        }
+        s_theme = th;
+        Preferences prefs;
+        prefs.begin("prn4777", false);
+        prefs.putString("theme", th);
+        prefs.end();
+    }
     s_server.send(200, "application/json",
                   "{\"ok\":true,\"autofeed\":" +
-                      String((unsigned)prn::autoFeedDots()) + "}");
+                      String((unsigned)prn::autoFeedDots()) +
+                      ",\"theme\":\"" + s_theme + "\"}");
 }
 
 // ── WiFi connection management ──────────────────────────────────────────
@@ -528,6 +546,14 @@ void connectSta(const String &ssid, const String &pass) {
 }
 
 void begin() {
+    {   // persisted web UI theme
+        Preferences prefs;
+        prefs.begin("prn4777", true);
+        String th = prefs.getString("theme", "classic");
+        prefs.end();
+        if (th == "win") th = "win95";  // migrate pre-rename value
+        if (th == "win95" || th == "win1") s_theme = th;
+    }
     if (!directJoin()) startPortal();
     beginServer();  // binds our server only if the portal is not open
 }
