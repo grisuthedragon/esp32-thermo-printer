@@ -22,6 +22,17 @@ bool g_scanDebug = true;  // log every device seen; toggle with serial 'debug'
 
 void setScanDebug(bool on) { g_scanDebug = on; }
 
+// ── Status cache ────────────────────────────────────────────────────────
+Status g_status;
+enum Query { Q_NONE, Q_MODEL, Q_FW, Q_SERIAL, Q_BAT, Q_PAPER };
+volatile Query g_lastQuery = Q_NONE;
+
+// ── Print job progress ──────────────────────────────────────────────────
+volatile bool g_prActive = false;
+volatile uint32_t g_prSent = 0;
+volatile uint32_t g_prTotal = 0;
+char g_prErr[64] = "";
+
 void logRxHex(const char *tag, const uint8_t *data, size_t len) {
     Serial.printf("[RX %s] %u bytes: ", tag, (unsigned)len);
     for (size_t i = 0; i < len; ++i) Serial.printf("%02X ", data[i]);
@@ -46,12 +57,45 @@ void decodeRx(const NimBLEUUID &uuid, const uint8_t *data, size_t len) {
     // Known query answers (Lujiang family, cf. reverse engineering notes):
     //   paper   : single byte, bit2 set = out of paper
     //   battery : 00 nn       -> nn = charge level in percent
-    //   info    : printable ASCII string
+    //   model/firmware/serial : printable ASCII, routed by last query
     if (len == 1) {
+        g_status.paper = !(data[0] & 0x04);
+        g_status.valid = true;
+        g_lastQuery = Q_NONE;
         if (data[0] & 0x04) Serial.println("  [status] PAPER OUT");
         else                Serial.println("  [status] paper OK");
     } else if (len == 2 && data[0] == 0x00 && data[1] <= 100) {
+        g_status.battery = data[1];
+        g_status.valid = true;
+        g_lastQuery = Q_NONE;
         Serial.printf("  [status] battery %u%%\n", data[1]);
+    } else if (len >= 2 && len < sizeof(g_status.model) + 8) {
+        // printable ASCII answer -> route by the query that caused it
+        bool printable = true;
+        for (size_t i = 0; i < len; ++i)
+            if (!isprint((int)data[i])) { printable = false; break; }
+        if (printable) {
+            switch (g_lastQuery) {
+                case Q_MODEL:
+                    strlcpy(g_status.model, (const char *)data,
+                            sizeof(g_status.model));
+                    break;
+                case Q_SERIAL:
+                    strlcpy(g_status.serial, (const char *)data,
+                            sizeof(g_status.serial));
+                    break;
+                default:
+                    if (data[0] == 'V' || g_lastQuery == Q_FW)
+                        strlcpy(g_status.firmware, (const char *)data,
+                                sizeof(g_status.firmware));
+                    else
+                        strlcpy(g_status.serial, (const char *)data,
+                                sizeof(g_status.serial));
+                    break;
+            }
+            g_status.valid = true;
+        }
+        g_lastQuery = Q_NONE;
     }
 }
 
@@ -93,6 +137,12 @@ size_t chunkSize() {
     return (chunk > 512) ? 512 : chunk;
 }
 
+char g_writeErr[64] = "";
+const char *lastWriteError() { return g_writeErr; }
+
+// Optional per-chunk progress hook (used by printBitmap to update g_prSent).
+void (*g_progressHook)(size_t sent) = nullptr;
+
 bool writeChunked(const uint8_t *data, size_t len, uint32_t pacingMs,
                   bool withResponse = false) {
     if (!g_writeChar) return false;
@@ -105,6 +155,8 @@ bool writeChunked(const uint8_t *data, size_t len, uint32_t pacingMs,
             Serial.printf("[PRN] connection lost during write at %u/%u\n",
                           (unsigned)sent, (unsigned)len);
             g_writeChar = nullptr;
+            strlcpy(g_writeErr, "connection lost during write",
+                    sizeof(g_writeErr));
             return false;
         }
         size_t n = (len - sent < chunk) ? (len - sent) : chunk;
@@ -123,9 +175,13 @@ bool writeChunked(const uint8_t *data, size_t len, uint32_t pacingMs,
             Serial.printf("[PRN] write to FF02 failed at %u/%u "
                           "(chunk %u, err %d)\n",
                           (unsigned)sent, (unsigned)len, (unsigned)n, err);
+            snprintf(g_writeErr, sizeof(g_writeErr),
+                     "write failed at %u/%u (err %d)",
+                     (unsigned)sent, (unsigned)len, err);
             return false;
         }
         sent += n;
+        if (g_progressHook) g_progressHook(sent);
         delay(pacingMs);  // keep the printer's small receive buffer happy
     }
     return true;
@@ -208,6 +264,22 @@ void begin() {
 }
 
 bool ready() { return g_client && g_client->isConnected() && g_writeChar; }
+
+Status getStatus() { return g_status; }
+
+void refreshStatus() {
+    if (!ready()) return;
+    queryModel();
+    queryFirmware();
+    querySerial();
+    queryBattery();
+    queryPaper();
+}
+
+bool printActive() { return g_prActive; }
+uint32_t printSent() { return g_prSent; }
+uint32_t printTotal() { return g_prTotal; }
+const char *lastPrintError() { return g_prErr; }
 
 void maintain() {
     if (ready()) return;
@@ -296,41 +368,56 @@ void printJobEnd() {
 
 bool printBitmap(const uint8_t *bitmap, size_t bitmapLen,
                  uint16_t widthPx, uint16_t heightPx) {
+    g_prErr[0] = 0;
     if (!ready()) {
         Serial.println("[PRN] printer not connected");
+        strlcpy(g_prErr, "printer not connected", sizeof(g_prErr));
         return false;
     }
     if (widthPx % 8 || bitmapLen < (size_t)(widthPx / 8) * heightPx) {
         Serial.println("[PRN] bitmap size mismatch");
+        strlcpy(g_prErr, "bitmap size mismatch", sizeof(g_prErr));
         return false;
     }
+
+    g_prActive = true;
+    g_prSent = 0;
+    g_prTotal = bitmapLen;
+    g_progressHook = [](size_t sent) { g_prSent = sent; };
+
+    auto fail = [&](const char *msg) {
+        strlcpy(g_prErr, msg, sizeof(g_prErr));
+        g_prActive = false;
+        g_progressHook = nullptr;
+        return false;
+    };
 
     printJobStart();
 
     uint8_t header[8] = {0x1D, 0x76, 0x30, 0x00,
                          (uint8_t)(widthPx / 8), 0x00,
                          (uint8_t)(heightPx & 0xFF), (uint8_t)(heightPx >> 8)};
-    if (!writeChunked(header, sizeof(header), 4)) {
-        printJobEnd();
-        return false;
-    }
+    if (!writeChunked(header, sizeof(header), 4))
+        return fail("write failed (header)");
 
     Serial.printf("[PRN] sending raster %ux%u (%u bytes)\n",
                   widthPx, heightPx, (unsigned)bitmapLen);
     uint32_t t0 = millis();
     // Write-with-response: the printer ACKs each write, pacing the transfer
     // to what it can actually accept and avoiding receive-buffer overruns.
-    if (!writeChunked(bitmap, bitmapLen, 4, true)) {
-        printJobEnd();
-        return false;
-    }
+    if (!writeChunked(bitmap, bitmapLen, 4, true))
+        return fail(lastWriteError()[0] ? lastWriteError() : "write failed");
+
+    g_progressHook = nullptr;
     Serial.printf("[PRN] raster sent in %lu ms\n", (unsigned long)(millis() - t0));
+    g_prSent = g_prTotal;
 
     // Automatic paper feed after the raster, before the stop command
     // (matches the reference client's sequence: raster -> feed -> stop).
     if (g_autoFeed) feedDots(g_autoFeed);
 
     printJobEnd();
+    g_prActive = false;
     return true;
 }
 

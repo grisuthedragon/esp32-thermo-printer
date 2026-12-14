@@ -1,0 +1,344 @@
+#include "web.h"
+#include "printer.h"
+#include "canvas.h"
+#include "_index_html.h"   // auto-generated from web/index.html
+#include <WiFi.h>
+#include <WebServer.h>
+#include <ESPmDNS.h>
+#include <Preferences.h>
+
+namespace web {
+
+namespace {
+
+// ── Limits ──────────────────────────────────────────────────────────────
+constexpr uint16_t MAX_WIDTH = 384;                    // head width
+constexpr uint16_t MAX_ROWS = 1000;                    // ~48 KB raster cap
+constexpr size_t RASTER_BUF = (size_t)(MAX_WIDTH / 8) * MAX_ROWS;
+
+// ── Print job queue (single slot) ───────────────────────────────────────
+uint8_t s_raster[RASTER_BUF];
+volatile uint16_t s_jobW = 0, s_jobH = 0;
+volatile uint8_t s_jobDensity = 1;
+volatile bool s_pending = false;
+volatile bool s_active = false;
+volatile bool s_lastOk = true;
+char s_lastError[64] = "";
+uint32_t s_pendingSince = 0;
+portMUX_TYPE s_jobMux = portMUX_INITIALIZER_UNLOCKED;
+
+// ── HTTP server, runs in its own task on core 0 ─────────────────────────
+WebServer s_server(80);
+volatile bool s_wifiApply = false;
+String s_apSsid = "ESP32-4777";
+
+bool queueJob(const uint8_t *data, size_t len, uint16_t w, uint16_t h,
+              uint8_t density, const char **err) {
+    if (w % 8 || w == 0 || h == 0 || w > MAX_WIDTH || h > MAX_ROWS) {
+        *err = "invalid size (width multiple of 8, max 384x1000)";
+        return false;
+    }
+    if ((size_t)(w / 8) * h != len) {
+        *err = "body size does not match width/height";
+        return false;
+    }
+    portENTER_CRITICAL(&s_jobMux);
+    if (s_pending || s_active) {
+        portEXIT_CRITICAL(&s_jobMux);
+        *err = "printer busy";
+        return false;
+    }
+    memcpy((void *)s_raster, data, len);
+    s_jobW = w;
+    s_jobH = h;
+    s_jobDensity = density > 2 ? 1 : density;
+    s_pending = true;
+    s_pendingSince = millis();
+    portEXIT_CRITICAL(&s_jobMux);
+    return true;
+}
+
+// ── Status JSON (aggregates printer + job state) ────────────────────────
+String statusJson() {
+    prn::Status st = prn::getStatus();
+    bool conn = prn::ready();
+    portENTER_CRITICAL(&s_jobMux);
+    bool pending = s_pending;
+    bool active = s_active;
+    bool lastOk = s_lastOk;
+    portEXIT_CRITICAL(&s_jobMux);
+
+    String s = "{";
+    s += "\"connected\":" + String(conn ? "true" : "false");
+    s += ",\"model\":\"" + String(st.model) + "\"";
+    s += ",\"firmware\":\"" + String(st.firmware) + "\"";
+    s += ",\"serial\":\"" + String(st.serial) + "\"";
+    s += ",\"battery\":" + String(st.battery);
+    s += ",\"paper\":" + String(st.paper ? "true" : "false");
+    s += ",\"statusValid\":" + String(st.valid ? "true" : "false");
+    s += ",\"printing\":" + String(prn::printActive() ? "true" : "false");
+    s += ",\"sent\":" + String((unsigned long)prn::printSent());
+    s += ",\"total\":" + String((unsigned long)prn::printTotal());
+    s += ",\"jobPending\":" + String(pending ? "true" : "false");
+    s += ",\"lastOk\":" + String(lastOk ? "true" : "false");
+    s += ",\"error\":\"" + String(prn::lastPrintError()) + "\"";
+    s += ",\"ap\":\"" + s_apSsid + "\"";
+    s += ",\"ip\":\"" + (WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString()
+                                                       : WiFi.softAPIP().toString()) + "\"";
+    s += "}";
+    return s;
+}
+
+// ── Server-side text rendering (5x7 font) for /api/print/text ───────────
+bool renderServerText(const String &text, int scale, uint8_t density,
+                      const char **err) {
+    if (!text.length()) { *err = "empty text"; return false; }
+    if (scale < 1) scale = 1;
+    if (scale > 5) scale = 5;
+
+    const int charsPerLine = MAX_WIDTH / (6 * scale);
+    int lines = 1, cur = 0;
+    for (size_t i = 0; i < text.length(); ++i) {
+        if (text[i] == '\n' || cur == charsPerLine) { lines++; cur = 0; }
+        else cur++;
+    }
+    const int lineH = 8 * scale;
+    if ((size_t)lines * lineH + 8 > (size_t)MAX_ROWS) {
+        *err = "text too long";
+        return false;
+    }
+    Canvas c(MAX_WIDTH, lines * lineH + 8);
+    if (!c.ok()) { *err = "out of memory"; return false; }
+
+    int x = 4, y = 4;
+    for (size_t i = 0; i < text.length(); ++i) {
+        char ch = text[i];
+        if (ch == '\n' || x + 6 * scale > MAX_WIDTH - 4) {
+            x = 4;
+            y += lineH;
+            if (ch == '\n') continue;
+        }
+        c.drawText(String(ch).c_str(), x, y, scale);
+        x += 6 * scale;
+    }
+    return queueJob(c.data(), c.byteLen(), c.width(), c.height(), density, err);
+}
+
+// Minimal extraction of "text" and "scale" from a JSON body.
+String jsonGet(const String &body, const char *key) {
+    String pat = "\"" + String(key) + "\"";
+    int k = body.indexOf(pat);
+    if (k < 0) return "";
+    k = body.indexOf(':', k + pat.length());
+    if (k < 0) return "";
+    k++;
+    while (k < (int)body.length() && isspace(body[k])) k++;
+    if (k >= (int)body.length()) return "";
+    if (body[k] == '"') {  // string value with minimal escapes
+        String out;
+        k++;
+        while (k < (int)body.length() && body[k] != '"') {
+            if (body[k] == '\\' && k + 1 < (int)body.length()) {
+                k++;
+                char c = body[k];
+                if (c == 'n') out += '\n';
+                else if (c == 't') out += '\t';
+                else out += c;
+            } else out += body[k];
+            k++;
+        }
+        return out;
+    }
+    int e = k;
+    while (e < (int)body.length() && body[e] != ',' && body[e] != '}') e++;
+    return body.substring(k, e);
+}
+
+// ── HTTP handlers ───────────────────────────────────────────────────────
+void handleIndex() {
+    s_server.send_P(200, "text/html", reinterpret_cast<const char *>(INDEX_HTML));
+}
+
+void handleStatus() { s_server.send(200, "application/json", statusJson()); }
+
+void handlePrintText() {
+    String text, json;
+    uint8_t density = 1;
+    int scale = 3;
+
+    if (s_server.hasArg("text")) {
+        text = s_server.arg("text");
+        if (s_server.hasArg("scale")) scale = s_server.arg("scale").toInt();
+        if (s_server.hasArg("density")) density = s_server.arg("density").toInt();
+    } else {
+        json = s_server.arg("plain");
+        text = jsonGet(json, "text");
+        String v = jsonGet(json, "scale");
+        if (v.length()) scale = v.toInt();
+        v = jsonGet(json, "density");
+        if (v.length()) density = v.toInt();
+    }
+
+    const char *err = nullptr;
+    if (renderServerText(text, scale, density, &err))
+        s_server.send(202, "application/json", "{\"queued\":true}");
+    else
+        s_server.send(400, "application/json",
+                      String("{\"error\":\"") + (err ? err : "bad request") +
+                          "\"}");
+}
+
+void handlePrintImage() {
+    uint16_t w = s_server.header("X-Width").toInt();
+    uint16_t h = s_server.header("X-Height").toInt();
+    uint8_t density = s_server.header("X-Density").toInt();
+    if (!w) w = s_server.arg("w").toInt();
+    if (!h) h = s_server.arg("h").toInt();
+
+    String body = s_server.arg("plain");
+    const char *err = nullptr;
+    if (queueJob((const uint8_t *)body.c_str(), body.length(), w, h, density,
+                 &err)) {
+        String ok = "{\"queued\":true,\"width\":" + String(w) +
+                    ",\"height\":" + String(h) + "}";
+        s_server.send(202, "application/json", ok);
+    } else {
+        s_server.send(400, "application/json",
+                      String("{\"error\":\"") + (err ? err : "bad request") +
+                          "\"}");
+    }
+}
+
+void handleWifi() {
+    String ssid = s_server.hasArg("ssid") ? s_server.arg("ssid")
+                                          : jsonGet(s_server.arg("plain"), "ssid");
+    String pass = s_server.hasArg("pass") ? s_server.arg("pass")
+                                          : jsonGet(s_server.arg("plain"), "pass");
+    if (!ssid.length()) {
+        s_server.send(400, "application/json", "{\"error\":\"ssid missing\"}");
+        return;
+    }
+    Preferences prefs;
+    prefs.begin("prn4777", false);
+    prefs.putString("ssid", ssid);
+    prefs.putString("pass", pass);
+    prefs.end();
+    s_wifiApply = true;
+    s_server.send(200, "application/json",
+                  "{\"ok\":true,\"msg\":\"joining " + ssid + "\"}");
+}
+
+void serverTask(void *) {
+    for (;;) {
+        s_server.handleClient();
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+}
+
+}  // namespace
+
+
+namespace {
+
+void beginServer() {
+    const char *headers[] = {"X-Width", "X-Height", "X-Density"};
+    s_server.collectHeaders(headers, 3);
+    s_server.on("/", HTTP_GET, handleIndex);
+    s_server.on("/api/status", HTTP_GET, handleStatus);
+    s_server.on("/api/print/text", HTTP_POST, handlePrintText);
+    s_server.on("/api/print/image", HTTP_POST, handlePrintImage);
+    s_server.on("/api/wifi", HTTP_POST, handleWifi);
+    s_server.begin();
+    xTaskCreatePinnedToCore(serverTask, "webserver", 8192, nullptr,
+                            1, nullptr, 0);
+}
+
+}  // namespace
+
+String url() {
+    if (WiFi.status() == WL_CONNECTED)
+        return "http://" + WiFi.localIP().toString() + " (http://craftsco4777.local)";
+    return "http://" + WiFi.softAPIP().toString();
+}
+
+void connectSta(const String &ssid, const String &pass) {
+    Preferences prefs;
+    prefs.begin("prn4777", false);
+    prefs.putString("ssid", ssid);
+    prefs.putString("pass", pass);
+    prefs.end();
+    applyWifi();
+}
+
+bool applyWifiRequested() {
+    bool v = s_wifiApply;
+    s_wifiApply = false;
+    return v;
+}
+
+void applyWifi() {
+    Preferences prefs;
+    prefs.begin("prn4777", true);
+    String ssid = prefs.getString("ssid", "");
+    String pass = prefs.getString("pass", "");
+    prefs.end();
+
+    if (ssid.length()) {
+        Serial.printf("[NET] joining '%s'...\n", ssid.c_str());
+        WiFi.mode(WIFI_AP_STA);
+        WiFi.begin(ssid.c_str(), pass.c_str());
+        uint32_t t0 = millis();
+        while (WiFi.status() != WL_CONNECTED && millis() - t0 < 12000)
+            delay(200);
+        if (WiFi.status() == WL_CONNECTED) {
+            Serial.printf("[NET] connected, IP %s\n",
+                          WiFi.localIP().toString().c_str());
+            WiFi.softAPdisconnect(true);
+            WiFi.mode(WIFI_STA);
+            if (MDNS.begin("craftsco4777"))
+                Serial.println("[NET] mDNS: http://craftsco4777.local");
+            return;
+        }
+        Serial.println("[NET] join failed, falling back to AP");
+    }
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP(s_apSsid.c_str());
+    Serial.printf("[NET] AP '%s' at %s\n", s_apSsid.c_str(),
+                  WiFi.softAPIP().toString().c_str());
+}
+
+void begin() { applyWifi(); beginServer(); }
+
+const uint8_t *takeJob(uint16_t &width, uint16_t &height, uint8_t &density) {
+    portENTER_CRITICAL(&s_jobMux);
+    if (!s_pending) {
+        portEXIT_CRITICAL(&s_jobMux);
+        return nullptr;
+    }
+    s_pending = false;
+    s_active = true;
+    width = s_jobW;
+    height = s_jobH;
+    density = s_jobDensity;
+    portEXIT_CRITICAL(&s_jobMux);
+    return s_raster;
+}
+
+void jobDone(bool ok, const char *error) {
+    portENTER_CRITICAL(&s_jobMux);
+    s_active = false;
+    s_lastOk = ok;
+    portEXIT_CRITICAL(&s_jobMux);
+    strlcpy(s_lastError, error ? error : "", sizeof(s_lastError));
+}
+
+bool jobPending() {
+    portENTER_CRITICAL(&s_jobMux);
+    bool p = s_pending;
+    portEXIT_CRITICAL(&s_jobMux);
+    return p;
+}
+
+uint32_t jobPendingSince() { return s_pendingSince; }
+
+}  // namespace web

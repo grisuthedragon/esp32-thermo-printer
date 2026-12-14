@@ -61,4 +61,26 @@ void printJobEnd();
 bool printBitmap(const uint8_t *bitmap, size_t bitmapLen,
                  uint16_t widthPx, uint16_t heightPx);
 
+// ── Status cache (filled from notifications; readable from any task) ────
+struct Status {
+    char model[24] = "";
+    char firmware[16] = "";
+    char serial[24] = "";
+    uint8_t battery = 0;   // percent, 0 = unknown
+    bool paper = true;
+    bool valid = false;    // any status received yet
+};
+
+// Copy of the cached status (thread-safe enough for display purposes).
+Status getStatus();
+
+// Trigger all status queries (blocking ~1 s; call only when idle).
+void refreshStatus();
+
+// ── Print job progress (set by printBitmap; readable from any task) ─────
+bool     printActive();
+uint32_t printSent();
+uint32_t printTotal();
+const char *lastPrintError();
+
 }  // namespace prn

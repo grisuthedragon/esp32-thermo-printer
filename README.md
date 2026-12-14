@@ -64,6 +64,8 @@ feed 80           feed paper by 80 dots
 density 2         darkest print
 img 384 300       print a raw bitmap (see below)
 cmd 10 FF 40      send arbitrary bytes (for protocol probing)
+wifi <ssid> <pw>  join WiFi for the web frontend
+ip                show the web frontend URL
 ```
 
 3. Pressing the **BOOT button** on the ESP32 prints the test pattern
@@ -79,6 +81,59 @@ cat /tmp/img.hex > /dev/ttyUSB0
 ```
 
 Close the monitor while doing this, or use two terminal windows.
+
+## Web frontend
+
+With WiFi configured (serial: `wifi <ssid> <password>`, or via the AP),
+the firmware serves a browser frontend:
+
+- Without stored credentials it starts an open access point **ESP32-4777**
+  (connect and open `http://192.168.4.1`).
+- On your LAN: `http://craftsco4777.local` or the IP printed by `ip`.
+
+Features: text printing with font family/size/bold selection and live
+preview, image upload with Floyd–Steinberg/Bayer dithering or threshold,
+invert, density selection, live printer status (model, firmware, serial,
+battery, paper) and print progress.
+
+The browser does the graphics (text rendering, scaling, dithering to 1-bit)
+and POSTs a ready raster to the ESP32, keeping MCU memory use low.
+
+## HTTP API
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/api/status` | GET | JSON: connected, model, firmware, serial, battery, paper, printing, sent, total, error, ip |
+| `/api/print/text` | POST | Print text. Form args `text`, `scale` (1–5), `density` (0–2), or JSON body `{"text":"...","scale":3}`. Rendered with the built-in 5×7 font. |
+| `/api/print/image` | POST | Print a 1-bit raster. Body = packed bitmap bytes (MSB first, bit set = black), headers `X-Width`, `X-Height` (px, width multiple of 8, max 384×1000), optional `X-Density`. |
+| `/api/wifi` | POST | `ssid=&pass=` — store credentials and join. |
+
+Examples:
+
+```bash
+curl http://craftsco4777.local/api/status
+curl -X POST http://craftsco4777.local/api/print/text \
+     -d "text=Hello World&scale=4&density=1"
+```
+
+## Software structure
+
+- `src/printer.h/.cpp` – BLE connection + protocol driver (scan, connect,
+  reconnect, chunked writes, status decoding, progress tracking)
+- `web/index.html` – the web frontend (editable HTML/CSS/JS)
+- `tools/embed_html.py` – PlatformIO pre-build script that embeds
+  `web/index.html` into `src/_index_html.h` (auto-generated, don't edit)
+- `src/web.h/.cpp` – WiFi + HTTP server in its own FreeRTOS task; print
+  job queue drained by the main loop (the only task touching BLE)
+- `src/canvas.h` – shared 1-bit canvas + 5×7 font
+- `src/main.cpp` – serial CLI, test pattern, job execution
+- `tools/img2hex.py` – converts images on the PC to the hex stream the
+  `img` command expects
+- `print.py` – independent Linux/PC BLE client (bleak), useful for testing
+  the same protocol from a computer
+
+To change the web frontend, edit `web/index.html` and rebuild — it is
+embedded automatically at compile time.
 
 ## Hardware
 

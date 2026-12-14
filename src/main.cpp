@@ -1,5 +1,7 @@
 #include <Arduino.h>
 #include "printer.h"
+#include "canvas.h"
+#include "web.h"
 
 // ── Configuration ──────────────────────────────────────────────────────
 //
@@ -13,112 +15,18 @@
 //   text Hello World  print text (5x7 font, 3x scale)
 //   feed 80           feed paper by n dots
 //   density 0|1|2     print darkness
+//   autofeed <dots>   paper fed automatically after each print
 //   img 384 300       print a raw 1-bit bitmap; follow with
 //                     (384/8)*300 = 14400 bytes as hex digits
 //   cmd 10 FF 40      send arbitrary bytes to the printer (FF02)
+//   wifi <ssid> <pw>  join a WiFi network (enables the web frontend)
+//   ip                show the web frontend URL
 //
 // The BOOT button (GPIO0) prints the test pattern without a PC.
+// The web frontend runs at http://craftsco4777.local (or the IP from `ip`).
 
 #define PRINT_WIDTH 384     // printer head width in pixels
 #define WIDTH_BYTES (PRINT_WIDTH / 8)
-
-// ── Built-in 5x7 font (classic GLCD font, columns LSB=top) ─────────────
-struct Glyph { char ch; uint8_t col[5]; };
-
-static const Glyph kFont[] = {
-    {' ', {0x00, 0x00, 0x00, 0x00, 0x00}}, {'!', {0x00, 0x00, 0x5F, 0x00, 0x00}},
-    {'"', {0x00, 0x07, 0x00, 0x07, 0x00}}, {'#', {0x14, 0x7F, 0x14, 0x7F, 0x14}},
-    {'$', {0x24, 0x2A, 0x7F, 0x2A, 0x12}}, {'%', {0x23, 0x13, 0x08, 0x64, 0x62}},
-    {'&', {0x36, 0x49, 0x55, 0x22, 0x50}}, {'\'', {0x00, 0x05, 0x03, 0x00, 0x00}},
-    {'(', {0x00, 0x1C, 0x22, 0x41, 0x00}}, {')', {0x00, 0x41, 0x22, 0x1C, 0x00}},
-    {'*', {0x14, 0x08, 0x3E, 0x08, 0x14}}, {'+', {0x08, 0x08, 0x3E, 0x08, 0x08}},
-    {',', {0x00, 0x50, 0x30, 0x00, 0x00}}, {'-', {0x08, 0x08, 0x08, 0x08, 0x08}},
-    {'.', {0x00, 0x60, 0x60, 0x00, 0x00}}, {'/', {0x20, 0x10, 0x08, 0x04, 0x02}},
-    {'0', {0x3E, 0x51, 0x49, 0x45, 0x3E}}, {'1', {0x00, 0x42, 0x7F, 0x40, 0x00}},
-    {'2', {0x42, 0x61, 0x51, 0x49, 0x46}}, {'3', {0x21, 0x41, 0x45, 0x4B, 0x31}},
-    {'4', {0x18, 0x14, 0x12, 0x7F, 0x10}}, {'5', {0x27, 0x45, 0x45, 0x45, 0x39}},
-    {'6', {0x3C, 0x4A, 0x49, 0x49, 0x30}}, {'7', {0x01, 0x71, 0x09, 0x05, 0x03}},
-    {'8', {0x36, 0x49, 0x49, 0x49, 0x36}}, {'9', {0x06, 0x49, 0x49, 0x29, 0x1E}},
-    {':', {0x00, 0x36, 0x36, 0x00, 0x00}}, {';', {0x00, 0x56, 0x36, 0x00, 0x00}},
-    {'<', {0x08, 0x14, 0x22, 0x41, 0x00}}, {'=', {0x14, 0x14, 0x14, 0x14, 0x14}},
-    {'>', {0x00, 0x41, 0x22, 0x14, 0x08}}, {'?', {0x02, 0x01, 0x51, 0x09, 0x06}},
-    {'@', {0x32, 0x49, 0x79, 0x41, 0x3E}}, {'A', {0x7E, 0x11, 0x11, 0x11, 0x7E}},
-    {'B', {0x7F, 0x49, 0x49, 0x49, 0x36}}, {'C', {0x3E, 0x41, 0x41, 0x41, 0x22}},
-    {'D', {0x7F, 0x41, 0x41, 0x22, 0x1C}}, {'E', {0x7F, 0x49, 0x49, 0x49, 0x41}},
-    {'F', {0x7F, 0x09, 0x09, 0x09, 0x01}}, {'G', {0x3E, 0x41, 0x49, 0x49, 0x7A}},
-    {'H', {0x7F, 0x08, 0x08, 0x08, 0x7F}}, {'I', {0x00, 0x41, 0x7F, 0x41, 0x00}},
-    {'J', {0x20, 0x40, 0x41, 0x3F, 0x01}}, {'K', {0x7F, 0x08, 0x14, 0x22, 0x41}},
-    {'L', {0x7F, 0x40, 0x40, 0x40, 0x40}}, {'M', {0x7F, 0x02, 0x0C, 0x02, 0x7F}},
-    {'N', {0x7F, 0x04, 0x08, 0x10, 0x7F}}, {'O', {0x3E, 0x41, 0x41, 0x41, 0x3E}},
-    {'P', {0x7F, 0x09, 0x09, 0x09, 0x06}}, {'Q', {0x3E, 0x41, 0x51, 0x21, 0x5E}},
-    {'R', {0x7F, 0x09, 0x19, 0x29, 0x46}}, {'S', {0x46, 0x49, 0x49, 0x49, 0x31}},
-    {'T', {0x01, 0x01, 0x7F, 0x01, 0x01}}, {'U', {0x3F, 0x40, 0x40, 0x40, 0x3F}},
-    {'V', {0x1F, 0x20, 0x40, 0x20, 0x1F}}, {'W', {0x3F, 0x40, 0x38, 0x40, 0x3F}},
-    {'X', {0x63, 0x14, 0x08, 0x14, 0x63}}, {'Y', {0x07, 0x08, 0x70, 0x08, 0x07}},
-    {'Z', {0x61, 0x51, 0x49, 0x45, 0x43}}, {'[', {0x00, 0x7F, 0x41, 0x41, 0x00}},
-    {'\\', {0x02, 0x04, 0x08, 0x10, 0x20}}, {']', {0x00, 0x41, 0x41, 0x7F, 0x00}},
-    {'^', {0x04, 0x02, 0x01, 0x02, 0x04}}, {'_', {0x40, 0x40, 0x40, 0x40, 0x40}},
-    {'`', {0x00, 0x01, 0x02, 0x04, 0x00}}, {'a', {0x20, 0x54, 0x54, 0x54, 0x78}},
-    {'b', {0x7F, 0x48, 0x44, 0x44, 0x38}}, {'c', {0x38, 0x44, 0x44, 0x44, 0x20}},
-    {'d', {0x38, 0x44, 0x44, 0x48, 0x7F}}, {'e', {0x38, 0x54, 0x54, 0x54, 0x18}},
-    {'f', {0x08, 0x7E, 0x09, 0x01, 0x02}}, {'g', {0x0C, 0x52, 0x52, 0x52, 0x3E}},
-    {'h', {0x7F, 0x08, 0x04, 0x04, 0x78}}, {'i', {0x00, 0x44, 0x7D, 0x40, 0x00}},
-    {'j', {0x20, 0x40, 0x44, 0x3D, 0x00}}, {'k', {0x7F, 0x10, 0x28, 0x44, 0x00}},
-    {'l', {0x00, 0x41, 0x7F, 0x40, 0x00}}, {'m', {0x7C, 0x04, 0x18, 0x04, 0x78}},
-    {'n', {0x7C, 0x08, 0x04, 0x04, 0x78}}, {'o', {0x38, 0x44, 0x44, 0x44, 0x38}},
-    {'p', {0x7C, 0x14, 0x14, 0x14, 0x08}}, {'q', {0x08, 0x14, 0x14, 0x18, 0x7C}},
-    {'r', {0x7C, 0x08, 0x04, 0x04, 0x08}}, {'s', {0x48, 0x54, 0x54, 0x54, 0x20}},
-    {'t', {0x04, 0x3F, 0x44, 0x40, 0x20}}, {'u', {0x3C, 0x40, 0x40, 0x20, 0x7C}},
-    {'v', {0x1C, 0x20, 0x40, 0x20, 0x1C}}, {'w', {0x3C, 0x40, 0x30, 0x40, 0x3C}},
-    {'x', {0x44, 0x28, 0x10, 0x28, 0x44}}, {'y', {0x0C, 0x50, 0x50, 0x50, 0x3C}},
-    {'z', {0x44, 0x64, 0x54, 0x4C, 0x44}}, {'{', {0x00, 0x08, 0x36, 0x41, 0x00}},
-    {'|', {0x00, 0x00, 0x7F, 0x00, 0x00}}, {'}', {0x00, 0x41, 0x36, 0x08, 0x00}},
-    {'~', {0x08, 0x04, 0x08, 0x10, 0x08}},
-};
-
-static const Glyph *findGlyph(char c) {
-    for (auto &g : kFont)
-        if (g.ch == c) return &g;
-    return findGlyph('?');
-}
-
-// A 1-bit canvas: width must be a multiple of 8, MSB = leftmost, 1 = black.
-class Canvas {
-public:
-    Canvas(uint16_t w, uint16_t h)
-        : m_w(w), m_h(h), m_rowBytes(w / 8),
-          m_buf((uint8_t *)calloc(m_rowBytes * h, 1)) {}
-    ~Canvas() { free(m_buf); }
-    bool ok() const { return m_buf != nullptr; }
-    uint16_t width() const { return m_w; }
-    uint16_t height() const { return m_h; }
-    size_t byteLen() const { return (size_t)m_rowBytes * m_h; }
-    const uint8_t *data() const { return m_buf; }
-    uint8_t *row(uint16_t y) { return m_buf + (size_t)y * m_rowBytes; }
-
-    void setPixel(int x, int y) {
-        if (x < 0 || y < 0 || x >= m_w || y >= m_h) return;
-        row(y)[x / 8] |= 0x80 >> (x & 7);
-    }
-
-    void drawText(const char *text, int x, int y, int scale = 1) {
-        for (const char *p = text; *p; ++p) {
-            const Glyph *g = findGlyph(*p);
-            for (int cx = 0; cx < 5; ++cx)
-                for (int cy = 0; cy < 7; ++cy)
-                    if ((g->col[cx] >> cy) & 1)
-                        for (int sy = 0; sy < scale; ++sy)
-                            for (int sx = 0; sx < scale; ++sx)
-                                setPixel(x + cx * scale + sx,
-                                         y + cy * scale + sy);
-            x += 6 * scale;
-        }
-    }
-
-private:
-    uint16_t m_w, m_h, m_rowBytes;
-    uint8_t *m_buf;
-};
 
 // ── Test pattern ───────────────────────────────────────────────────────
 static void printTestPattern() {
@@ -257,6 +165,9 @@ static void printHelp() {
     Serial.println("                    print (0 disables, default 75)");
     Serial.println("  img <W> <H>       print raw 1-bit bitmap: send");
     Serial.println("                    (W/8)*H bytes as hex afterwards");
+    Serial.println("  wifi <ssid> <pw>  join WiFi (web frontend becomes");
+    Serial.println("                    reachable on your LAN)");
+    Serial.println("  ip                show web frontend URL");
     Serial.println("  cmd <hex...>      send raw bytes to FF02");
 }
 
@@ -321,6 +232,16 @@ static void handleLine(const String &line) {
         }
         if (n) prn::sendRaw(buf, n);
         else Serial.println("usage: cmd 10 FF 40");
+    } else if (cmd == "wifi") {
+        int sp2 = arg.indexOf(' ');
+        if (sp2 < 0) { Serial.println("usage: wifi <ssid> <password>"); return; }
+        String ssid = arg.substring(0, sp2);
+        String pass = arg.substring(sp2 + 1);
+        Serial.printf("[NET] saving '%s' and joining...\n", ssid.c_str());
+        web::connectSta(ssid, pass);
+        Serial.println("Web frontend: " + web::url());
+    } else if (cmd == "ip") {
+        Serial.println("Web frontend: " + web::url());
     } else {
         Serial.println("unknown command; type help");
     }
@@ -328,6 +249,7 @@ static void handleLine(const String &line) {
 
 // ── Setup / loop ───────────────────────────────────────────────────────
 static bool g_buttonWasPressed = false;
+static uint32_t g_lastStatusRefresh = 0;
 
 void setup() {
     Serial.begin(115200);
@@ -338,10 +260,42 @@ void setup() {
     pinMode(0, INPUT_PULLUP);  // BOOT button
 
     prn::begin();
+    web::begin();
+    Serial.println("Web frontend: " + web::url());
 }
 
 void loop() {
     prn::maintain();
+
+    // Web print jobs: only the main loop touches BLE.
+    uint16_t w, h;
+    uint8_t density;
+    if (web::jobPending()) {
+        if (prn::printActive()) {
+            // wait for the current print (serial-triggered) to finish
+        } else if (prn::ready()) {
+            const uint8_t *data = web::takeJob(w, h, density);
+            if (data) {
+                Serial.printf("[WEB] printing %ux%u raster\n", w, h);
+                prn::setDensity(density);
+                bool ok = prn::printBitmap(data, (size_t)(w / 8) * h, w, h);
+                web::jobDone(ok, ok ? nullptr : prn::lastPrintError());
+            }
+        } else if (millis() - web::jobPendingSince() > 120000) {
+            web::takeJob(w, h, density);  // drain
+            web::jobDone(false, "timeout waiting for printer");
+        }
+    }
+
+    // WiFi reconfiguration requested via POST /api/wifi
+    if (web::applyWifiRequested()) web::applyWifi();
+
+    // Periodic status refresh for the web frontend (when idle)
+    if (prn::ready() && !prn::printActive() &&
+        millis() - g_lastStatusRefresh > 30000) {
+        g_lastStatusRefresh = millis();
+        prn::refreshStatus();
+    }
 
     // Serial CLI
     static String line;
