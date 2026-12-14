@@ -92,8 +92,9 @@ static void printText(const String &text) {
     const int scale = 3;                       // 15x21 px per char
     const int charsPerLine = PRINT_WIDTH / (6 * scale);
     int lines = 1, cur = 0;
-    for (size_t i = 0; i < text.length(); ++i) {  // crude wrap
-        if (text[i] == '\n' || cur == charsPerLine) { lines++; cur = 0; }
+    for (const char *p = text.c_str(); *p;) {  // crude wrap
+        uint16_t cp = nextCodepoint(p);
+        if (cp == '\n' || cur == charsPerLine) { lines++; cur = 0; }
         else cur++;
     }
     const int lineH = 8 * scale;
@@ -101,13 +102,15 @@ static void printText(const String &text) {
     if (!c.ok()) { Serial.println("out of memory"); return; }
 
     int x = 4, y = 4;
-    for (size_t i = 0; i < text.length(); ++i) {
-        char ch = text[i];
-        if (ch == '\n' || x + 6 * scale > PRINT_WIDTH - 4) {
+    const char *base = text.c_str();
+    for (const char *p = base; *p;) {
+        const char *start = p;
+        uint16_t cp = nextCodepoint(p);
+        if (cp == '\n' || x + 6 * scale > PRINT_WIDTH - 4) {
             x = 4; y += lineH;
-            if (ch == '\n') continue;
+            if (cp == '\n') continue;
         }
-        c.drawText(String(ch).c_str(), x, y, scale);
+        c.drawText(text.substring(start - base, p - base).c_str(), x, y, scale);
         x += 6 * scale;
     }
     prn::printBitmap(c.data(), c.byteLen(), c.width(), c.height());

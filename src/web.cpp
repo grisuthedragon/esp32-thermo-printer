@@ -6,6 +6,7 @@
 #include <WebServer.h>
 #include <ESPmDNS.h>
 #include <Preferences.h>
+#include <mbedtls/base64.h>
 
 namespace web {
 
@@ -48,7 +49,7 @@ bool queueJob(const uint8_t *data, size_t len, uint16_t w, uint16_t h,
         *err = "printer busy";
         return false;
     }
-    memcpy((void *)s_raster, data, len);
+    memcpy((void *)s_raster, data, len);  // data may alias s_raster: no-op
     s_jobW = w;
     s_jobH = h;
     s_jobDensity = density > 2 ? 1 : density;
@@ -80,6 +81,7 @@ String statusJson() {
     s += ",\"sent\":" + String((unsigned long)prn::printSent());
     s += ",\"total\":" + String((unsigned long)prn::printTotal());
     s += ",\"jobPending\":" + String(pending ? "true" : "false");
+    s += ",\"autofeed\":" + String((unsigned)prn::autoFeedDots());
     s += ",\"lastOk\":" + String(lastOk ? "true" : "false");
     s += ",\"error\":\"" + String(prn::lastPrintError()) + "\"";
     s += ",\"ap\":\"" + s_apSsid + "\"";
@@ -98,8 +100,9 @@ bool renderServerText(const String &text, int scale, uint8_t density,
 
     const int charsPerLine = MAX_WIDTH / (6 * scale);
     int lines = 1, cur = 0;
-    for (size_t i = 0; i < text.length(); ++i) {
-        if (text[i] == '\n' || cur == charsPerLine) { lines++; cur = 0; }
+    for (const char *p = text.c_str(); *p;) {
+        uint16_t cp = nextCodepoint(p);
+        if (cp == '\n' || cur == charsPerLine) { lines++; cur = 0; }
         else cur++;
     }
     const int lineH = 8 * scale;
@@ -111,14 +114,16 @@ bool renderServerText(const String &text, int scale, uint8_t density,
     if (!c.ok()) { *err = "out of memory"; return false; }
 
     int x = 4, y = 4;
-    for (size_t i = 0; i < text.length(); ++i) {
-        char ch = text[i];
-        if (ch == '\n' || x + 6 * scale > MAX_WIDTH - 4) {
+    const char *base = text.c_str();
+    for (const char *p = base; *p;) {
+        const char *start = p;
+        uint16_t cp = nextCodepoint(p);
+        if (cp == '\n' || x + 6 * scale > MAX_WIDTH - 4) {
             x = 4;
             y += lineH;
-            if (ch == '\n') continue;
+            if (cp == '\n') continue;
         }
-        c.drawText(String(ch).c_str(), x, y, scale);
+        c.drawText(text.substring(start - base, p - base).c_str(), x, y, scale);
         x += 6 * scale;
     }
     return queueJob(c.data(), c.byteLen(), c.width(), c.height(), density, err);
@@ -189,16 +194,61 @@ void handlePrintText() {
 }
 
 void handlePrintImage() {
+    // NOTE: the body must be base64. The WebServer stores binary bodies in a
+    // NUL-terminated String, which truncates the raster at the first 0x00
+    // byte (i.e. any white pixel row).
     uint16_t w = s_server.header("X-Width").toInt();
     uint16_t h = s_server.header("X-Height").toInt();
     uint8_t density = s_server.header("X-Density").toInt();
     if (!w) w = s_server.arg("w").toInt();
     if (!h) h = s_server.arg("h").toInt();
 
-    String body = s_server.arg("plain");
+    if (w % 8 || w == 0 || h == 0 || w > MAX_WIDTH || h > MAX_ROWS) {
+        s_server.send(400, "application/json",
+                      "{\"error\":\"invalid size (width multiple of 8, "
+                      "max 384x1000)\"}");
+        return;
+    }
+
+    // strip whitespace from the base64 body
+    String b64 = s_server.arg("plain");
+    String compact;
+    compact.reserve(b64.length());
+    for (size_t i = 0; i < b64.length(); ++i)
+        if (!isspace((int)b64[i])) compact += (char)b64[i];
+    if (!compact.length()) {
+        s_server.send(400, "application/json",
+                      "{\"error\":\"empty body (base64 raster expected)\"}");
+        return;
+    }
+
+    // Decode directly into the job buffer: the HTTP task is the only
+    // producer, and a second 48 KB scratch buffer would overflow DRAM.
+    portENTER_CRITICAL(&s_jobMux);
+    bool busy = s_pending || s_active;
+    portEXIT_CRITICAL(&s_jobMux);
+    if (busy) {
+        s_server.send(400, "application/json",
+                      "{\"error\":\"printer busy\"}");
+        return;
+    }
+
+    size_t olen = 0;
+    int rc = mbedtls_base64_decode((uint8_t *)s_raster, RASTER_BUF, &olen,
+                                   (const uint8_t *)compact.c_str(),
+                                   compact.length());
+    size_t expected = (size_t)(w / 8) * h;
+    if (rc != 0 || olen != expected) {
+        s_server.send(400, "application/json",
+                      String("{\"error\":\"body size does not match "
+                             "width/height (got ") +
+                          (rc == 0 ? (unsigned)olen : 0) + " of " +
+                          (unsigned)expected + " bytes}\"}");
+        return;
+    }
+
     const char *err = nullptr;
-    if (queueJob((const uint8_t *)body.c_str(), body.length(), w, h, density,
-                 &err)) {
+    if (queueJob(s_raster, olen, w, h, density, &err)) {
         String ok = "{\"queued\":true,\"width\":" + String(w) +
                     ",\"height\":" + String(h) + "}";
         s_server.send(202, "application/json", ok);
@@ -228,6 +278,24 @@ void handleWifi() {
                   "{\"ok\":true,\"msg\":\"joining " + ssid + "\"}");
 }
 
+void handleSettings() {
+    String af = s_server.hasArg("autofeed")
+                    ? s_server.arg("autofeed")
+                    : jsonGet(s_server.arg("plain"), "autofeed");
+    if (af.length()) {
+        long v = af.toInt();
+        if (v < 0 || v > 255) {
+            s_server.send(400, "application/json",
+                          "{\"error\":\"autofeed must be 0..255\"}");
+            return;
+        }
+        prn::setAutoFeed((uint16_t)v);
+    }
+    s_server.send(200, "application/json",
+                  "{\"ok\":true,\"autofeed\":" +
+                      String((unsigned)prn::autoFeedDots()) + "}");
+}
+
 void serverTask(void *) {
     for (;;) {
         s_server.handleClient();
@@ -248,6 +316,7 @@ void beginServer() {
     s_server.on("/api/print/text", HTTP_POST, handlePrintText);
     s_server.on("/api/print/image", HTTP_POST, handlePrintImage);
     s_server.on("/api/wifi", HTTP_POST, handleWifi);
+    s_server.on("/api/settings", HTTP_POST, handleSettings);
     s_server.begin();
     xTaskCreatePinnedToCore(serverTask, "webserver", 8192, nullptr,
                             1, nullptr, 0);

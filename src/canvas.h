@@ -4,7 +4,7 @@
 // Shared 1-bit canvas + built-in 5x7 font (classic GLCD font, columns with
 // LSB = top pixel). Used by the serial CLI and the web text API.
 
-struct Glyph { char ch; uint8_t col[5]; };
+struct Glyph { uint16_t ch; uint8_t col[5]; };
 
 static const Glyph kFont[] = {
     {' ', {0x00, 0x00, 0x00, 0x00, 0x00}}, {'!', {0x00, 0x00, 0x5F, 0x00, 0x00}},
@@ -55,12 +55,33 @@ static const Glyph kFont[] = {
     {'z', {0x44, 0x64, 0x54, 0x4C, 0x44}}, {'{', {0x00, 0x08, 0x36, 0x41, 0x00}},
     {'|', {0x00, 0x00, 0x7F, 0x00, 0x00}}, {'}', {0x00, 0x41, 0x36, 0x08, 0x00}},
     {'~', {0x08, 0x04, 0x08, 0x10, 0x08}},
+    // German umlauts + sharp s (matched via UTF-8/Latin-1 decoding below)
+    {0xC4, {0x7C, 0x13, 0x12, 0x13, 0x7C}},  // Ä
+    {0xD6, {0x3C, 0x43, 0x42, 0x43, 0x3C}},  // Ö
+    {0xDC, {0x3E, 0x41, 0x40, 0x41, 0x3E}},  // Ü
+    {0xDF, {0x3E, 0x49, 0x49, 0x49, 0x36}},  // ß
+    {0xE4, {0x20, 0x56, 0x54, 0x56, 0x78}},  // ä
+    {0xF6, {0x38, 0x46, 0x44, 0x46, 0x38}},  // ö
+    {0xFC, {0x3C, 0x42, 0x40, 0x22, 0x7C}},  // ü
 };
 
-inline const Glyph *findGlyph(char c) {
+inline const Glyph *findGlyph(uint16_t c) {
     for (auto &g : kFont)
         if (g.ch == c) return &g;
     return findGlyph('?');
+}
+
+// Decode the next codepoint from UTF-8 (two-byte sequences cover U+0080..FF,
+// which includes the umlauts). Malformed sequences fall back to treating the
+// raw byte as Latin-1, so plain 8-bit input keeps working too.
+inline uint16_t nextCodepoint(const char *&p) {
+    uint8_t b = (uint8_t)*p++;
+    if (b < 0x80) return b;
+    if ((b & 0xE0) == 0xC0 && ((uint8_t)*p & 0xC0) == 0x80) {
+        uint16_t cp = ((uint16_t)(b & 0x1F) << 6) | ((uint8_t)*p++ & 0x3F);
+        return cp;
+    }
+    return b;
 }
 
 // A 1-bit canvas: width must be a multiple of 8, MSB = leftmost, 1 = black.
@@ -83,8 +104,8 @@ public:
     }
 
     void drawText(const char *text, int x, int y, int scale = 1) {
-        for (const char *p = text; *p; ++p) {
-            const Glyph *g = findGlyph(*p);
+        for (const char *p = text; *p;) {
+            const Glyph *g = findGlyph(nextCodepoint(p));
             for (int cx = 0; cx < 5; ++cx)
                 for (int cy = 0; cy < 7; ++cy)
                     if ((g->col[cx] >> cy) & 1)

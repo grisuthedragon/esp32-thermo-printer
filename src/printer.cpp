@@ -343,6 +343,8 @@ void setAutoFeed(uint16_t dots) {
     Serial.printf("[PRN] auto-feed set to %u dots\n", g_autoFeed);
 }
 
+uint16_t autoFeedDots() { return g_autoFeed; }
+
 void feedDots(uint16_t dots) {
     if (dots > 255) dots = 255;
     const uint8_t c[] = {0x1B, 0x4A, (uint8_t)dots};

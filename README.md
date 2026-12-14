@@ -105,8 +105,9 @@ and POSTs a ready raster to the ESP32, keeping MCU memory use low.
 |---|---|---|
 | `/api/status` | GET | JSON: connected, model, firmware, serial, battery, paper, printing, sent, total, error, ip |
 | `/api/print/text` | POST | Print text. Form args `text`, `scale` (1–5), `density` (0–2), or JSON body `{"text":"...","scale":3}`. Rendered with the built-in 5×7 font. |
-| `/api/print/image` | POST | Print a 1-bit raster. Body = packed bitmap bytes (MSB first, bit set = black), headers `X-Width`, `X-Height` (px, width multiple of 8, max 384×1000), optional `X-Density`. |
+| `/api/print/image` | POST | Print a 1-bit raster. **Body = base64** of the packed bitmap (MSB first, bit set = black; base64 because binary bodies get truncated by the WebServer), headers `X-Width`, `X-Height` (px, width multiple of 8, max 384×1000), optional `X-Density`. |
 | `/api/wifi` | POST | `ssid=&pass=` — store credentials and join. |
+| `/api/settings` | POST | `autofeed=0..255` — paper dots fed after each print (0 = off). Current value is included in `/api/status` as `autofeed`. |
 
 Examples:
 
@@ -116,26 +117,15 @@ curl -X POST http://craftsco4777.local/api/print/text \
      -d "text=Hello World&scale=4&density=1"
 ```
 
-## Software structure
-
-- `src/printer.h/.cpp` – BLE connection + protocol driver (scan, connect,
-  reconnect, chunked writes, status decoding, progress tracking)
-- `web/index.html` – the web frontend (editable HTML/CSS/JS)
-- `tools/embed_html.py` – PlatformIO pre-build script that embeds
-  `web/index.html` into `src/_index_html.h` (auto-generated, don't edit)
-- `src/web.h/.cpp` – WiFi + HTTP server in its own FreeRTOS task; print
-  job queue drained by the main loop (the only task touching BLE)
-- `src/canvas.h` – shared 1-bit canvas + 5×7 font
-- `src/main.cpp` – serial CLI, test pattern, job execution
-- `tools/img2hex.py` – converts images on the PC to the hex stream the
-  `img` command expects
-- `print.py` – independent Linux/PC BLE client (bleak), useful for testing
-  the same protocol from a computer
-
-To change the web frontend, edit `web/index.html` and rebuild — it is
-embedded automatically at compile time.
-
 ## Hardware
 
+The following hardware was tested:
+
+**MicroControllers:**
+
 - ESP32-WROOM-32 (BLE 4.2)
+
+**Printers:**
+
 - Crafts&Co 4777, firmware V3.1.10 (`CRAFTS&CO|4777_BLE`)
+

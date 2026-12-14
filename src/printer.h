@@ -49,6 +49,7 @@ void queryBattery();
 void queryPaper();
 void setDensity(uint8_t level);   // 0 = light, 1 = normal, 2 = dark
 void setAutoFeed(uint16_t dots);  // paper feed after each print (default 75)
+uint16_t autoFeedDots();          // current auto-feed setting
 void feedDots(uint16_t dots);     // ESC/POS print-and-feed, 0..255 dots
 
 // Print job framing: enable + wake before raster data, stop afterwards.
